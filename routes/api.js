@@ -53,6 +53,7 @@ router.post('/redirects', (req, res) => {
     let alias = req.body.alias;
     const destination_url = req.body.destination_url;
     const expires_at = req.body.expires_at;
+    let one_tap = req.body.one_tap;
 
     if (Object.keys(req.body).length === 0) {
         return res.status(400).json({ error: 'Payload cannot be empty' });
@@ -68,6 +69,13 @@ router.post('/redirects', (req, res) => {
     if (urlError) return res.status(400).json({ error: urlError });
 
     const active = 1;
+    // Default to 1 (one_tap enabled) if undefined or null
+    if (one_tap === undefined || one_tap === null) {
+        one_tap = 1;
+    } else {
+        one_tap = (one_tap === true || one_tap === 1 || one_tap === '1' || one_tap === 'true') ? 1 : 0;
+    }
+
     let expiresAtValid = null;
     if (expires_at !== undefined && expires_at !== null && expires_at !== '') {
         const parsedDate = new Date(expires_at);
@@ -77,8 +85,8 @@ router.post('/redirects', (req, res) => {
         expiresAtValid = parsedDate.toISOString();
     }
 
-    const query = `INSERT INTO redirects (alias, destination_url, active, expires_at) VALUES (?, ?, ?, ?)`;
-    db.run(query, [alias, destination_url, active, expiresAtValid], function(err) {
+    const query = `INSERT INTO redirects (alias, destination_url, active, one_tap, expires_at) VALUES (?, ?, ?, ?, ?)`;
+    db.run(query, [alias, destination_url, active, one_tap, expiresAtValid], function(err) {
         if (err) {
             if (err.message.includes('UNIQUE constraint failed')) {
                 return res.status(409).json({ error: 'Alias already exists' });
@@ -101,6 +109,7 @@ router.post('/redirects', (req, res) => {
                 alias,
                 destination_url,
                 active: true,
+                one_tap: Boolean(one_tap),
                 expires_at: expiresAtValid,
             },
             redirect_url: redirectUrl
@@ -126,6 +135,7 @@ router.get('/redirects', (req, res) => {
             return {
                 ...r,
                 active: Boolean(r.active),
+                one_tap: r.one_tap === null || r.one_tap === undefined ? true : Boolean(r.one_tap),
                 redirect_url: redirectUrl
             };
         });
@@ -170,6 +180,7 @@ router.patch('/redirects/:id', (req, res) => {
     const destination_url = req.body.destination_url;
     const active = req.body.active;
     const expires_at = req.body.expires_at;
+    const one_tap = req.body.one_tap;
     
     if (Object.keys(req.body).length === 0) {
         return res.status(400).json({ error: 'Payload cannot be empty' });
@@ -188,6 +199,12 @@ router.patch('/redirects/:id', (req, res) => {
     if (active !== undefined) {
         updates.push('active = ?');
         params.push(active ? 1 : 0);
+    }
+
+    if (one_tap !== undefined) {
+        const oneTapVal = (one_tap === true || one_tap === 1 || one_tap === '1' || one_tap === 'true') ? 1 : 0;
+        updates.push('one_tap = ?');
+        params.push(oneTapVal);
     }
 
     if (expires_at !== undefined) {
@@ -219,6 +236,14 @@ router.patch('/redirects/:id', (req, res) => {
         }
         if (this.changes === 0) {
             return res.status(404).json({ error: 'Redirect not found' });
+        }
+        // If one_tap was toggled off, clear any session locks for this alias
+        if (one_tap !== undefined && (one_tap === false || one_tap === 0 || one_tap === '0' || one_tap === 'false')) {
+            db.get(`SELECT alias FROM redirects WHERE id = ?`, [id], (aliasErr, row) => {
+                if (!aliasErr && row && row.alias) {
+                    db.run(`DELETE FROM alias_sessions WHERE alias = ?`, [row.alias.toLowerCase()], () => {});
+                }
+            });
         }
         res.status(200).json({ success: true, message: 'Redirect updated' });
     });

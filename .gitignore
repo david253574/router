@@ -5,3 +5,7 @@ database.sqlite-*
 .env.local
 .env.production
 .env.development
+server.log
+test_out.txt
+test-api.sqlite*
+test-onetap.sqlite*

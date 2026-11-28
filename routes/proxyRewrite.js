@@ -506,11 +506,10 @@ function performProxy(targetUrl, req, res, redirectCount = 0) {
 /**
  * proxyToDestination
  *
- * Entry point called from the wildcard middleware in server.js (inside the
- * guardSession onAllow callback).
+ * Entry point called from the wildcard middleware in server.js.
  *
  * Responsibilities:
- *   1. Query the redirects table for the alias
+ *   1. Use cachedRow if provided, or query the redirects table for the alias
  *   2. Enforce active + expiration checks
  *   3. Circuit-break with 404 on any validation failure
  *   4. Delegate to performProxy — no HTTP redirect is ever issued
@@ -521,10 +520,44 @@ function performProxy(targetUrl, req, res, redirectCount = 0) {
  * @param {string}                     alias
  * @param {import('express').Request}  req
  * @param {import('express').Response} res
+ * @param {object}                     [cachedRow] — optional pre-fetched redirect record
  */
-function proxyToDestination(alias, req, res) {
+function proxyToDestination(alias, req, res, cachedRow) {
+    const handleRow = (row) => {
+        // Circuit-break: alias not found
+        if (!row) return res.status(404).end();
+
+        // Circuit-break: alias administratively disabled
+        if (!row.active) return res.status(404).end();
+
+        // Circuit-break: alias past its expiration date
+        if (row.expires_at && new Date() > new Date(row.expires_at)) {
+            return res.status(404).end();
+        }
+
+        // All checks passed — perform internal rewrite.
+        // The browser URL remains on the wildcard subdomain.
+        let finalTarget = row.destination_url;
+        if (req.url && req.url !== '/') {
+            try {
+                const destUrl = new URL(finalTarget);
+                // Critical: Resolve relative paths (like /api/... or /css/...) against the 
+                // origin of the destination, NOT by appending to query strings.
+                finalTarget = destUrl.origin + req.url;
+            } catch {
+                const base = finalTarget.endsWith('/') ? finalTarget.slice(0, -1) : finalTarget;
+                finalTarget = base + req.url;
+            }
+        }
+        performProxy(finalTarget, req, res);
+    };
+
+    if (cachedRow && cachedRow.destination_url) {
+        return handleRow(cachedRow);
+    }
+
     db.get(
-        `SELECT destination_url, active, expires_at
+        `SELECT destination_url, active, expires_at, one_tap
            FROM redirects
           WHERE LOWER(alias) = LOWER(?)`,
         [alias],
@@ -533,33 +566,7 @@ function proxyToDestination(alias, req, res) {
                 console.error('[proxyRewrite] DB error:', err.message);
                 return res.status(500).end();
             }
-
-            // Circuit-break: alias not found
-            if (!row) return res.status(404).end();
-
-            // Circuit-break: alias administratively disabled
-            if (!row.active) return res.status(404).end();
-
-            // Circuit-break: alias past its expiration date
-            if (row.expires_at && new Date() > new Date(row.expires_at)) {
-                return res.status(404).end();
-            }
-
-            // All checks passed — perform internal rewrite.
-            // The browser URL remains on the wildcard subdomain.
-            let finalTarget = row.destination_url;
-            if (req.url && req.url !== '/') {
-                try {
-                    const destUrl = new URL(finalTarget);
-                    // Critical: Resolve relative paths (like /api/... or /css/...) against the 
-                    // origin of the destination, NOT by appending to query strings.
-                    finalTarget = destUrl.origin + req.url;
-                } catch {
-                    const base = finalTarget.endsWith('/') ? finalTarget.slice(0, -1) : finalTarget;
-                    finalTarget = base + req.url;
-                }
-            }
-            performProxy(finalTarget, req, res);
+            handleRow(row);
         }
     );
 }

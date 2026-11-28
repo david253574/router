@@ -81,12 +81,17 @@ db.run(`
         alias TEXT UNIQUE NOT NULL,
         destination_url TEXT NOT NULL,
         active INTEGER DEFAULT 1,
+        one_tap INTEGER DEFAULT 1,
         expires_at DATETIME,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
     )
 `, (err) => {
     if (err) console.error('Error creating table:', err.message);
+    // Ensure one_tap column exists for pre-existing tables
+    db.run(`ALTER TABLE redirects ADD COLUMN one_tap INTEGER DEFAULT 1`, (alterErr) => {
+        // Silently ignore if column already exists
+    });
 });
 
 // Session-binding table for the wildcard-subdomain one-user-per-link policy

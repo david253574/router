@@ -134,16 +134,39 @@ app.use((req, res, next) => {
 
             if (!alias) return next();
 
-            // 4. Session validation — enforce one-user-per-link policy
-            //    guardSession either calls onAllow() or terminates the response.
-            //    proxyToDestination() (and the Turso DB query for destination_url)
-            //    is only reached when the session is authorised.
-            return guardSession(req, res, alias, () => {
-                // 5 & 6 & 7 & 8. Validate alias, check active/expiration,
-                //                 then stream content via internal rewrite —
-                //                 no HTTP redirect is issued; browser URL unchanged.
-                return proxyToDestination(alias, req, res);
-            });
+            // 4. Look up redirect configuration from database
+            return db.get(
+                `SELECT destination_url, active, expires_at, one_tap FROM redirects WHERE LOWER(alias) = LOWER(?)`,
+                [alias],
+                (err, redirectRow) => {
+                    if (err) {
+                        console.error('[server] Subdomain DB error:', err.message);
+                        return res.status(500).end();
+                    }
+
+                    if (!redirectRow || !redirectRow.active) {
+                        return res.status(404).end();
+                    }
+
+                    if (redirectRow.expires_at && new Date() > new Date(redirectRow.expires_at)) {
+                        return res.status(404).end();
+                    }
+
+                    const isOneTap = redirectRow.one_tap === null || redirectRow.one_tap === undefined 
+                        ? 1 
+                        : Number(redirectRow.one_tap);
+
+                    // Multi-user link (one-tap by one-user is NOT implemented)
+                    if (!isOneTap) {
+                        return proxyToDestination(alias, req, res, redirectRow);
+                    }
+
+                    // Single-user link (one-tap by one-user IS implemented)
+                    return guardSession(req, res, alias, () => {
+                        return proxyToDestination(alias, req, res, redirectRow);
+                    });
+                }
+            );
         });
     }
 

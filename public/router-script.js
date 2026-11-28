@@ -10,6 +10,27 @@ document.addEventListener('DOMContentLoaded', () => {
     const tableBody = document.querySelector('#redirects-table tbody');
     const logoutBtn = document.getElementById('logout-btn');
 
+    let currentFilter = 'all';
+    let cachedRedirects = [];
+
+    const filterAllBtn = document.getElementById('filter-all');
+    const filterMultiBtn = document.getElementById('filter-multi');
+    const filterOneTapBtn = document.getElementById('filter-onetap');
+
+    if (filterAllBtn && filterMultiBtn && filterOneTapBtn) {
+        filterAllBtn.addEventListener('click', () => setFilter('all'));
+        filterMultiBtn.addEventListener('click', () => setFilter('multi'));
+        filterOneTapBtn.addEventListener('click', () => setFilter('onetap'));
+    }
+
+    function setFilter(filter) {
+        currentFilter = filter;
+        if (filterAllBtn) filterAllBtn.classList.toggle('active', filter === 'all');
+        if (filterMultiBtn) filterMultiBtn.classList.toggle('active', filter === 'multi');
+        if (filterOneTapBtn) filterOneTapBtn.classList.toggle('active', filter === 'onetap');
+        renderRedirectsTable();
+    }
+
     function checkAuth() {
         fetch('/api/auth/status')
             .then(res => res.json())
@@ -104,32 +125,59 @@ document.addEventListener('DOMContentLoaded', () => {
                 return res.json();
             })
             .then(data => {
-                tableBody.innerHTML = '';
-                data.forEach(redirect => {
-                    const tr = document.createElement('tr');
-                    
-                    const statusText = redirect.active ? 'Active' : 'Disabled';
-                    const expText = redirect.expires_at ? new Date(redirect.expires_at).toLocaleString() : 'Never';
-                    const createdText = new Date(redirect.created_at).toLocaleDateString();
-                    
-                    tr.innerHTML = `
-                        <td><strong>${redirect.alias}</strong></td>
-                        <td><a href="${redirect.destination_url}" target="_blank">${redirect.destination_url}</a></td>
-                        <td>${statusText}</td>
-                        <td>${expText}</td>
-                        <td>${createdText}</td>
-                        <td class="actions-cell">
-                            <button data-action="copy" data-url="${redirect.redirect_url}">Copy Link</button>
-                            <button class="${redirect.active ? 'danger' : 'success-btn'}" data-action="toggle" data-id="${redirect.id}" data-status="${redirect.active}">
-                                ${redirect.active ? 'Disable' : 'Enable'}
-                            </button>
-                            <button class="danger" data-action="delete" data-id="${redirect.id}">Delete</button>
-                        </td>
-                    `;
-                    tableBody.appendChild(tr);
-                });
+                cachedRedirects = data;
+                renderRedirectsTable();
             })
             .catch(err => console.error(err));
+    }
+
+    function renderRedirectsTable() {
+        tableBody.innerHTML = '';
+        let list = cachedRedirects;
+        if (currentFilter === 'multi') {
+            list = cachedRedirects.filter(r => !r.one_tap);
+        } else if (currentFilter === 'onetap') {
+            list = cachedRedirects.filter(r => Boolean(r.one_tap));
+        }
+
+        if (list.length === 0) {
+            const tr = document.createElement('tr');
+            tr.innerHTML = `<td colspan="7" style="text-align: center; color: #888;">No redirects in this section.</td>`;
+            tableBody.appendChild(tr);
+            return;
+        }
+
+        list.forEach(redirect => {
+            const tr = document.createElement('tr');
+            
+            const statusText = redirect.active ? 'Active' : 'Disabled';
+            const expText = redirect.expires_at ? new Date(redirect.expires_at).toLocaleString() : 'Never';
+            const createdText = new Date(redirect.created_at).toLocaleDateString();
+            const policyBadge = redirect.one_tap 
+                ? '<span class="badge badge-one-tap">🔒 1-Tap Lock</span>' 
+                : '<span class="badge badge-multi-user">🌐 Multi-User</span>';
+            const switchPolicyText = redirect.one_tap ? 'Make Multi-User' : 'Make 1-Tap';
+            
+            tr.innerHTML = `
+                <td><strong>${redirect.alias}</strong></td>
+                <td><a href="${redirect.destination_url}" target="_blank">${redirect.destination_url}</a></td>
+                <td>${policyBadge}</td>
+                <td>${statusText}</td>
+                <td>${expText}</td>
+                <td>${createdText}</td>
+                <td class="actions-cell">
+                    <button data-action="copy" data-url="${redirect.redirect_url}">Copy Link</button>
+                    <button class="${redirect.active ? 'danger' : 'success-btn'}" data-action="toggle" data-id="${redirect.id}" data-status="${redirect.active}">
+                        ${redirect.active ? 'Disable' : 'Enable'}
+                    </button>
+                    <button class="secondary-btn" data-action="toggle-policy" data-id="${redirect.id}" data-onetap="${Boolean(redirect.one_tap)}">
+                        ${switchPolicyText}
+                    </button>
+                    <button class="danger" data-action="delete" data-id="${redirect.id}">Delete</button>
+                </td>
+            `;
+            tableBody.appendChild(tr);
+        });
     }
 
     // Use event delegation for dynamically created buttons to comply with CSP (blocks inline onclick)
@@ -144,6 +192,10 @@ document.addEventListener('DOMContentLoaded', () => {
             const id = btn.getAttribute('data-id');
             const status = btn.getAttribute('data-status') === 'true';
             toggleStatus(id, status);
+        } else if (action === 'toggle-policy') {
+            const id = btn.getAttribute('data-id');
+            const currentOneTap = btn.getAttribute('data-onetap') === 'true';
+            togglePolicy(id, currentOneTap);
         } else if (action === 'delete') {
             const id = btn.getAttribute('data-id');
             deleteRedirect(id);
@@ -156,8 +208,10 @@ document.addEventListener('DOMContentLoaded', () => {
         const alias = document.getElementById('alias').value;
         const destination_url = document.getElementById('destination_url').value;
         const expires_at = document.getElementById('expires_at').value;
+        const oneTapEl = document.getElementById('one_tap');
+        const one_tap = oneTapEl ? (oneTapEl.value === '1') : false;
 
-        const body = { alias, destination_url };
+        const body = { alias, destination_url, one_tap };
         if (expires_at) {
             body.expires_at = new Date(expires_at).toISOString();
         }
@@ -226,6 +280,23 @@ document.addEventListener('DOMContentLoaded', () => {
             if (res.status === 401) return showLogin();
             if (res.ok) loadRedirects();
             else showMessage('Failed to update status', true);
+        });
+    };
+
+    window.togglePolicy = (id, currentOneTap) => {
+        fetch(`/api/redirects/${id}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ one_tap: !currentOneTap })
+        })
+        .then(res => {
+            if (res.status === 401) return showLogin();
+            if (res.ok) {
+                showMessage(`Redirect policy updated to ${!currentOneTap ? '1-Tap Protected' : 'Multi-User'}!`);
+                loadRedirects();
+            } else {
+                showMessage('Failed to update policy', true);
+            }
         });
     };
 

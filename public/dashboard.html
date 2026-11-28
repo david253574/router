@@ -43,6 +43,13 @@
                 <input type="url" id="destination_url" required placeholder="https://example.com">
             </div>
             <div class="form-group">
+                <label for="one_tap">Access Policy:</label>
+                <select id="one_tap">
+                    <option value="0">Multi-User (No 1-Tap Lock — Unlimited Taps/Users)</option>
+                    <option value="1">1-Tap Protected (Locked to 1 User on First Tap)</option>
+                </select>
+            </div>
+            <div class="form-group">
                 <label for="expires_at">Expiration (Optional):</label>
                 <input type="datetime-local" id="expires_at">
             </div>
@@ -50,12 +57,20 @@
         </form>
         <div id="message" class="message"></div>
 
-        <h2>Existing Redirects</h2>
+        <div style="margin-top: 30px; margin-bottom: 10px;">
+            <h2>Existing Redirects</h2>
+            <div style="display: flex; gap: 8px; margin-bottom: 15px;">
+                <button type="button" id="filter-all" class="filter-btn active">All Redirects</button>
+                <button type="button" id="filter-multi" class="filter-btn">Multi-User Section (No 1-Tap)</button>
+                <button type="button" id="filter-onetap" class="filter-btn">1-Tap Protected Section</button>
+            </div>
+        </div>
         <table id="redirects-table">
             <thead>
                 <tr>
                     <th>Alias</th>
                     <th>Destination</th>
+                    <th>Policy</th>
                     <th>Status</th>
                     <th>Expiration</th>
                     <th>Created</th>

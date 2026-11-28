@@ -154,8 +154,8 @@ document.addEventListener('DOMContentLoaded', () => {
             const expText = redirect.expires_at ? new Date(redirect.expires_at).toLocaleString() : 'Never';
             const createdText = new Date(redirect.created_at).toLocaleDateString();
             const policyBadge = redirect.one_tap 
-                ? '<span class="badge badge-one-tap">🔒 1-Tap Lock</span>' 
-                : '<span class="badge badge-multi-user">🌐 Multi-User</span>';
+                ? '<span class="badge badge-one-tap">1-Tap Lock</span>' 
+                : '<span class="badge badge-multi-user">Multi-User</span>';
             const switchPolicyText = redirect.one_tap ? 'Make Multi-User' : 'Make 1-Tap';
             
             tr.innerHTML = `
